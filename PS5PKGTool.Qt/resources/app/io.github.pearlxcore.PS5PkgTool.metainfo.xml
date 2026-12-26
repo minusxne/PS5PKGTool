@@ -22,6 +22,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.2" date="2026-12-26">
+      <description>
+        <p>FPKG builds from dumps no longer fail at the end: packages the built-in reader cannot decode are checked by comparing them with the dump instead of being deleted.</p>
+        <p>Builds can be cancelled, show real progress, are about five times faster by default and leave no temporary folders behind. Interrupted jobs come back after a restart and can be retried.</p>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-10-05">
       <description>
         <p>Converted images are named after the format that was picked; the output name no longer keeps the previous format's extension.</p>
