@@ -28,6 +28,17 @@ ApplicationWindow {
         if (startup.screenshot) screenshotTimer.start()
     }
 
+    // Closing stops the running job, so ask first.
+    property bool closeConfirmed: false
+    onClosing: (close) => {
+        if (closeConfirmed || !Bridge.ready || App.taskSummary.running === 0) return
+        close.accepted = false
+        App.confirm({ title: qsTr("Stop the running job and quit?"), danger: true,
+                      text: qsTr("“%1” has not finished. You can run it again from Tasks next time, but it starts from the beginning.").arg(App.taskSummary.activeTitle),
+                      confirmLabel: qsTr("Stop and quit"), cancelLabel: qsTr("Keep running"),
+                      onAccept: function () { window.closeConfirmed = true; window.close() } })
+    }
+
     /// Called by a second launch (single instance) with the paths it was given.
     function openPaths(paths) {
         for (let i = 0; i < paths.length; ++i) if (paths[i]) App.openPath(paths[i])
@@ -294,7 +305,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+3"; onActivated: App.page = "tasks" }
     Shortcut { sequences: ["Ctrl+,", "Ctrl+4"]; onActivated: App.page = "settings" }
     Shortcut { sequence: "Ctrl+L"; onActivated: logDrawer.open() }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: window.close() }
     Shortcut {
         sequences: ["Esc", "Back"]
         enabled: detailsView.visible

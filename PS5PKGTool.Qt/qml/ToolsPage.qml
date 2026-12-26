@@ -56,7 +56,7 @@ FocusScope {
         options = Object.assign({
             cluster: 0, ampr: true, block: 32768, fragment: 4096, density: 262144, minFree: 0, level: 7, gain: 1,
             passcode: info ? info.passcode : "", backend: backend, drm: "upgradable", packageType: "APP", sdk: -1,
-            temp: App.buildOptions ? App.buildOptions.tempDirectory : ""
+            temp: ""
         }, defaults.defaults)
         perBuilder = {}
         suggestOutput()
@@ -440,7 +440,7 @@ FocusScope {
                                     Text { text: qsTr("DRM type"); color: Theme.textDim }
                                     PsComboBox { model: App.buildOptions ? App.buildOptions.drmModes.map(function (d) { return d.label }) : []; currentIndex: App.buildOptions ? App.buildOptions.drmModes.findIndex(function (d) { return d.id === page.options.drm }) : 0; onActivated: (i) => page.setOption("drm", App.buildOptions.drmModes[i].id) }
                                     Text { text: qsTr("SDK version"); color: Theme.textDim }
-                                    PsComboBox { model: App.buildOptions ? [qsTr("Auto (from source)")].concat(App.buildOptions.sdkVersions.map(function (s) { return s.version })) : []; currentIndex: (page.options.sdk || -1) + 1; onActivated: (i) => page.setOption("sdk", i - 1) }
+                                    PsComboBox { model: App.buildOptions ? [qsTr("Auto (from source)")].concat(App.buildOptions.sdkVersions.map(function (s) { return s.version })) : []; currentIndex: (page.options.sdk === undefined ? -1 : page.options.sdk) + 1; onActivated: (i) => page.setOption("sdk", i - 1) }
                                     Text { text: qsTr("Compression"); color: Theme.textDim }
                                     PsComboBox { model: App.buildOptions ? App.buildOptions.compressionModes.map(function (c) { return c.label }) : []; currentIndex: App.buildOptions ? App.buildOptions.compressionModes.findIndex(function (c) { return c.id === page.options.compression }) : 0; onActivated: (i) => page.setOption("compression", App.buildOptions.compressionModes[i].id); Layout.preferredWidth: 280 }
                                     Text { text: qsTr("Kraken level"); color: Theme.textDim }
@@ -451,7 +451,7 @@ FocusScope {
                                     PsSpinBox { from: 1; to: 1000; value: page.options.playGo || 1; onValueModified: page.setOption("playGo", value) }
                                     Text { text: qsTr("Workspace"); color: Theme.textDim }
                                     RowLayout {
-                                        PsTextField { Layout.preferredWidth: 320; text: page.options.temp || ""; onEditingFinished: page.setOption("temp", text) }
+                                        PsTextField { Layout.preferredWidth: 320; text: page.options.temp || ""; placeholderText: qsTr("Automatic"); onEditingFinished: page.setOption("temp", text) }
                                         PsButton { compact: true; iconName: "folder"; onClicked: App.pickFolder(qsTr("Workspace folder"), function (p) { page.setOption("temp", p) }) }
                                     }
                                     Item { implicitWidth: 1 }
