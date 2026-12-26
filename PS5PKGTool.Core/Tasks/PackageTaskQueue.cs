@@ -41,6 +41,7 @@ public sealed class PackageTaskQueue : IAsyncDisposable
     private readonly List<QueuedPackageTask> _tasks = [];
     private readonly SemaphoreSlim _signal = new(0);
     private readonly object _gate = new();
+    private readonly object _persistGate = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Task _worker;
     private string? _persistencePath;
@@ -231,8 +232,11 @@ public sealed class PackageTaskQueue : IAsyncDisposable
             string directory = Path.GetDirectoryName(path) ?? ".";
             Directory.CreateDirectory(directory);
             string temporary = path + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(entries, s_jsonOptions));
-            File.Move(temporary, path, true);
+            lock (_persistGate)
+            {
+                File.WriteAllText(temporary, JsonSerializer.Serialize(entries, s_jsonOptions));
+                File.Move(temporary, path, true);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -272,7 +276,8 @@ public sealed class PackageTaskQueue : IAsyncDisposable
             else
                 task.Apply(entry.Status, string.IsNullOrEmpty(entry.Message) ? task.Message : entry.Message);
             // Restore the recorded timing, last stage, attempt count and failure text so history stays truthful.
-            task.RestoreHistory(entry.StartedUtc, entry.CompletedUtc, entry.Message, entry.Stage, entry.FailureText,
+            // An interrupted task keeps the message set above: its saved one ("Cancelling…") is out of date.
+            task.RestoreHistory(entry.StartedUtc, entry.CompletedUtc, task.Message, entry.Stage, entry.FailureText,
                 entry.Attempts);
             lock (_gate) _tasks.Add(task);
             restored++;
@@ -335,6 +340,7 @@ public sealed class PackageTaskQueue : IAsyncDisposable
         CancellationToken token = task.Cancellation.Token;
         task.Attempts++;
         task.Apply(PackageTaskStatus.Running, "Starting…");
+        Persist(); // otherwise a killed job is restored as "queued" and starts again by itself
 
         var progress = new PackageTaskProgressTracker(new RelayProgress<PackageTaskProgress>(value =>
         {
@@ -350,9 +356,15 @@ public sealed class PackageTaskQueue : IAsyncDisposable
             task.Apply(PackageTaskStatus.Running, null, task.Progress with
             {
                 StagePercent = 1d,
+                OverallPercent = 1d,
                 Step = task.Progress.TotalSteps > 0 ? task.Progress.TotalSteps : task.Progress.Step
             });
             task.Apply(PackageTaskStatus.Completed, "Completed");
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested && task.Status == PackageTaskStatus.Running)
+        {
+            // Stopped by the app closing, not by the user.
+            task.Apply(PackageTaskStatus.Interrupted, "Interrupted because the app was closed; retry to run it again.");
         }
         catch (OperationCanceledException)
         {

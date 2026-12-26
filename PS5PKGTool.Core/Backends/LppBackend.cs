@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using PS5PKGTool.Core.Builders;
 using PS5PKGTool.Core.Services;
 using ProsperoPkgTool.Containers;
@@ -101,7 +100,7 @@ public sealed class LppBackend : IPackageBackend
         // cannot be created do we fall back to a crash-recoverable in-place patch.
         string paramPath = Path.Combine(source, "sce_sys", "param.json");
         string buildSource = source;
-        string? drmOverlay = TryCreateDrmOverlay(source, paramPath, options);
+        string? drmOverlay = TryCreateDrmOverlay(source, paramPath, options, cancellationToken);
         byte[]? originalParam = null;
         if (drmOverlay is not null)
             buildSource = drmOverlay;
@@ -126,6 +125,7 @@ public sealed class LppBackend : IPackageBackend
                 KrakenLevel = options.KrakenLevel,
                 KrakenThreads = options.KrakenThreads,
                 TempDirectory = options.TempDirectory,
+                CancellationToken = cancellationToken,
                 Log = message =>
                 {
                     options.Log?.Invoke(message);
@@ -142,7 +142,7 @@ public sealed class LppBackend : IPackageBackend
         finally
         {
             if (drmOverlay is not null)
-                TryDeleteDirectory(drmOverlay);
+                TemporaryFolders.Delete(drmOverlay);
             if (originalParam is not null)
             {
                 try
@@ -241,7 +241,8 @@ public sealed class LppBackend : IPackageBackend
     /// DRM override never modifies the original dump. Returns the overlay root, or null when no patch
     /// is needed or the overlay cannot be created (the caller then patches in place with recovery).
     /// </summary>
-    private static string? TryCreateDrmOverlay(string source, string paramPath, SonyDebugPackageBuildOptions options)
+    private static string? TryCreateDrmOverlay(string source, string paramPath, SonyDebugPackageBuildOptions options,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(options.DrmTypeOverride) || !File.Exists(paramPath))
             return null;
@@ -258,7 +259,8 @@ public sealed class LppBackend : IPackageBackend
         string overlay = Path.Combine(parent, ".ps5pkgtool-drm-" + Guid.NewGuid().ToString("N"));
         try
         {
-            MirrorTree(source, overlay);
+            TemporaryFolders.Register(overlay);
+            MirrorTree(source, overlay, cancellationToken);
             string overlayParam = Path.Combine(overlay, Path.GetRelativePath(source, paramPath));
             File.Delete(overlayParam);
             File.WriteAllBytes(overlayParam, updated);
@@ -270,33 +272,29 @@ public sealed class LppBackend : IPackageBackend
         {
             options.Log?.Invoke("Could not create a linked build overlay (" + ex.Message +
                 "); applying the DRM override in place with crash recovery instead.");
-            TryDeleteDirectory(overlay);
+            TemporaryFolders.Delete(overlay);
             return null;
+        }
+        catch (OperationCanceledException)
+        {
+            TemporaryFolders.Delete(overlay);
+            throw;
         }
     }
 
-    private static void MirrorTree(string source, string target)
+    private static void MirrorTree(string source, string target, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(target);
         foreach (string directory in Directory.EnumerateDirectories(source))
-            MirrorTree(directory, Path.Combine(target, Path.GetFileName(directory)));
+            MirrorTree(directory, Path.Combine(target, Path.GetFileName(directory)), cancellationToken);
         foreach (string file in Directory.EnumerateFiles(source))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string destination = Path.Combine(target, Path.GetFileName(file));
             if (TryHardLink(destination, file))
                 continue;
             File.Copy(file, destination); // different volume or a filesystem without hardlinks
         }
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Hard-links <paramref name="existingFile"/>; false means "copy instead" on any platform.</summary>
@@ -333,70 +331,5 @@ public sealed class LppBackend : IPackageBackend
         return ex is NotSupportedException or OverflowException ||
             ex.Message.Contains("single-byte field", StringComparison.OrdinalIgnoreCase) ||
             ex.Message.Contains("this layout size is not supported", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// Turns the LibProsperoPkg build log into stage/percent progress reports so the task queue's
-    /// steps and progress bar advance. Each line is matched for a <c>[stage N/5]</c> marker (which
-    /// maps to the task step) and a <c>data NN%</c> / <c>: NN%</c> percentage; reports are emitted
-    /// only when the stage or percentage changes.
-    /// </summary>
-    private sealed class LppProgressTranslator
-    {
-        // Stage strings chosen so they contain the task plan's keywords.
-        private static readonly string[] StageNames =
-        [
-            "Reading source folder", // 0 - before the first stage marker
-            "Inner image",           // stage 1/5
-            "NAPS",                  // stage 2/5
-            "Outer PFS",             // stage 3/5
-            "CNT",                   // stage 4/5
-            "Finalize",              // stage 5/5
-        ];
-
-        private static readonly Regex StageRegex = new(@"\[stage\s+(\d+)/\d+\]", RegexOptions.Compiled);
-        private static readonly Regex PercentRegex = new(@"(?:data\s+|:\s+)(\d{1,3})%", RegexOptions.Compiled);
-
-        private readonly IProgress<SonyDebugPackageProgress>? _progress;
-        private string _stage = StageNames[0];
-        private int _percent = -1;
-
-        public LppProgressTranslator(IProgress<SonyDebugPackageProgress>? progress)
-        {
-            _progress = progress;
-            _progress?.Report(new SonyDebugPackageProgress(_stage, 0, 100, string.Empty));
-        }
-
-        public void OnLog(string line)
-        {
-            if (_progress is null || string.IsNullOrEmpty(line))
-                return;
-
-            bool stageChanged = false;
-            Match stage = StageRegex.Match(line);
-            if (stage.Success && int.TryParse(stage.Groups[1].Value, out int number) &&
-                number >= 0 && number < StageNames.Length)
-            {
-                stageChanged = !string.Equals(_stage, StageNames[number], StringComparison.Ordinal);
-                _stage = StageNames[number];
-            }
-            else if (line.Contains("source tree scan", StringComparison.OrdinalIgnoreCase))
-            {
-                stageChanged = !string.Equals(_stage, StageNames[0], StringComparison.Ordinal);
-                _stage = StageNames[0];
-            }
-
-            int percent = _percent < 0 ? 0 : _percent;
-            Match match = PercentRegex.Match(line);
-            if (match.Success && int.TryParse(match.Groups[1].Value, out int parsed))
-                percent = Math.Clamp(parsed, 0, 100);
-            else if (line.Contains("complete", StringComparison.OrdinalIgnoreCase))
-                percent = 100;
-
-            if (!stageChanged && percent == _percent)
-                return;
-            _percent = percent;
-            _progress.Report(new SonyDebugPackageProgress(_stage, percent, 100, string.Empty));
-        }
     }
 }

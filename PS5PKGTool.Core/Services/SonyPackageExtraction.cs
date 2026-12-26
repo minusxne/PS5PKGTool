@@ -1,3 +1,4 @@
+using PS5PKGTool.Core.Backends;
 using PS5PKGTool.Core.Builders;
 using PS5PKGTool.Core.Models;
 using PS5PKGTool.Core.Parsers;
@@ -33,6 +34,18 @@ public static class SonyPackageExtraction
             if (pfs.EngineAccess is { } engine)
             {
                 ProsperoInnerPfsReader.Entry[] files = engine.Files.ToArray();
+                if (files.Length == 0 && engine.DecodeError is not null && LibProsperoPkg12.Available)
+                {
+                    // A layout only the library that wrote it can read (see LppPackageComparison).
+                    LibProsperoPkg12.Extract(packagePath, staging, passcode);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    FileInfo[] extracted = new DirectoryInfo(staging).GetFiles("*", SearchOption.AllDirectories);
+                    Directory.Move(staging, output);
+                    return new SonyPackageExtractResult
+                    {
+                        Destination = output, FileCount = extracted.Length, ExtractedBytes = extracted.Sum(file => file.Length)
+                    };
+                }
                 if (files.Length == 0)
                     throw new InvalidDataException("The package inner image could not be decoded for extraction.");
                 total = files.Sum(file => file.Size);

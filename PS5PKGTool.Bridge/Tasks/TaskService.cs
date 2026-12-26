@@ -57,13 +57,14 @@ public sealed class TaskService : IAsyncDisposable
     private readonly ConcurrentDictionary<string, PackageTaskStatus> _lastStatus = new(StringComparer.Ordinal);
     private readonly Timer _pump;
     private int _dirty;
+    private int _ticks;
 
     public TaskService(BridgeState state, Func<string, Core.Models.Ps5GameInfo?> findGame)
     {
         _state = state;
         _catalog = new TaskCatalog(findGame);
         _queue.TasksChanged += (_, _) => MarkDirty();
-        _pump = new Timer(_ => Flush(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
+        _pump = new Timer(_ => Pump(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
     }
 
     public bool AutoStart
@@ -78,6 +79,8 @@ public sealed class TaskService : IAsyncDisposable
 
     public void Restore()
     {
+        // The path has to be set first: without it nothing is read, and the saved queue is then overwritten.
+        _queue.SetPersistencePath(AppPaths.TaskQueuePath);
         int restored = _queue.RestoreFromDisk(entry =>
         {
             TaskPayload fields = TaskPayload.Parse(entry.Payload);
@@ -98,10 +101,12 @@ public sealed class TaskService : IAsyncDisposable
                 Execute = descriptor?.Execute,
                 CreatedUtc = entry.CreatedUtc == default ? DateTime.UtcNow : entry.CreatedUtc
             };
-            Watch(task);
+            // Start from the status it comes back with, so restoring it is not announced as a job that just finished.
+            Watch(task, entry.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling
+                ? PackageTaskStatus.Interrupted : entry.Status);
             return task;
         });
-        _queue.EnablePersistence(AppPaths.TaskQueuePath);
+        _queue.Persist();
         if (restored > 0) Logger.Info($"Restored {restored:N0} task(s) from the previous session.");
     }
 
@@ -152,7 +157,7 @@ public sealed class TaskService : IAsyncDisposable
     private QueuedPackageTask Add(QueuedPackageTask task, Action<QueuedPackageTask>? onFinished)
     {
         if (onFinished is not null) _finishers[task.Id] = onFinished;
-        Watch(task);
+        Watch(task, task.Status);
         _queue.Enqueue(task);
         Logger.Info($"Queued task: {task.DisplayName}");
         _state.Server.Emit("task.queued", new { id = task.Id, title = task.DisplayName });
@@ -160,9 +165,9 @@ public sealed class TaskService : IAsyncDisposable
         return task;
     }
 
-    private void Watch(QueuedPackageTask task)
+    private void Watch(QueuedPackageTask task, PackageTaskStatus knownStatus)
     {
-        _lastStatus[task.Id] = task.Status;
+        _lastStatus[task.Id] = knownStatus;
         task.Changed += (_, _) =>
         {
             MarkDirty();
@@ -429,6 +434,16 @@ public sealed class TaskService : IAsyncDisposable
         key.Contains("passcode", StringComparison.OrdinalIgnoreCase) || key.Contains("key", StringComparison.OrdinalIgnoreCase)
             ? new string('*', Math.Min(value.Length, 8))
             : value;
+
+    private void Pump()
+    {
+        // Builders can go a minute without reporting: refresh once a second so the elapsed time shows
+        // that the job is still running.
+        if (Interlocked.Increment(ref _ticks) % 4 == 0 &&
+            _queue.Tasks.Any(task => task.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling))
+            MarkDirty();
+        Flush();
+    }
 
     private void MarkDirty() => Interlocked.Exchange(ref _dirty, 1);
 

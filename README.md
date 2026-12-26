@@ -423,7 +423,14 @@ one system and imported on the other.
   `build-linux.sh` downloads from NuGet.
 - **"Not enough free disk space"**: package builds need roughly twice the source size across the
   output and workspace volumes. The check measures the real mount points, so choose a workspace or
-  output on a bigger drive in the advanced options.
+  output on a bigger drive in the advanced options. The automatic workspace is the system temp
+  folder, or the output drive when the temp folder is a RAM disk (as `/tmp` is on Debian 13 and Fedora).
+- **Building takes very long**: LibProsperoPkg compresses small files one at a time. The default
+  Kraken level 4 is about five times faster than level 7, which makes packages up to 14% smaller
+  (measured on generated audio and text files).
+- **A package builds, but Verify and the Files tab cannot read it**: the reader does not support every
+  layout LibProsperoPkg writes, typically for titles with many small files. The build itself is
+  checked by unpacking the package and comparing it with the dump, and *Extract* works.
 - **Retail packages can't be opened**: only debug (FPKG) packages built with a known passcode
   can be decoded. That is by design.
 - **Case-sensitive filesystems**: lookups inside images are case-insensitive. Loose dumps are

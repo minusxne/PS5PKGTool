@@ -424,6 +424,8 @@ server.Register("tasks.report", request => new { report = tasks.Report(request.R
 // ---------------------------------------------------------------------------------------- run
 
 Logger.Info($"PS5 PKG Tool bridge {Version()} starting ({System.Runtime.InteropServices.RuntimeInformation.OSDescription}).");
+TemporaryFolders.JournalPath = AppPaths.TemporaryFoldersPath;
+foreach (string folder in TemporaryFolders.RemoveLeftovers()) Logger.Info("Removed a leftover build folder: " + folder);
 library.LoadManifest();
 tasks.Restore();
 server.Emit("ready", new { version = Version() });

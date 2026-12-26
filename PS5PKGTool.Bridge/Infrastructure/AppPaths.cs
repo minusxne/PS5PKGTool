@@ -19,6 +19,8 @@ public static class AppPaths
 
     public static string TaskQueuePath => Path.Combine(DataDirectory, "tasks.json");
 
+    public static string TemporaryFoldersPath => Path.Combine(DataDirectory, "temporary-folders.txt");
+
     private static string Resolve(string variable, string homeRelative, string fallback)
     {
         string? configured = Environment.GetEnvironmentVariable(variable);

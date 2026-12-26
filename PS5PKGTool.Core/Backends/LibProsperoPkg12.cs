@@ -21,6 +21,7 @@ internal sealed class LibProsperoPkg12BuildRequest
     public int KrakenThreads { get; init; }
     public string? TempDirectory { get; init; }
     public Action<string>? Log { get; init; }
+    public CancellationToken CancellationToken { get; init; }
 }
 
 /// <summary>
@@ -68,6 +69,7 @@ internal static class LibProsperoPkg12
         }));
         Set(options, "KrakenCompressionLevel", request.KrakenLevel);
         Set(options, "KrakenMaxDegreeOfParallelism", request.KrakenThreads);
+        Set(options, "CancellationToken", request.CancellationToken);
 
         Action<string> log = message => request.Log?.Invoke(message);
         object result;

@@ -89,6 +89,10 @@ public static class Operations
     {
         progress.Report(new PackageTaskProgress("Verify", 0, 0, 0, 0, 0, 0, Path.GetFileName(source)));
         SonyDebugPackageValidationResult result = SonyDebugPackageBuilder.Validate(source, passcode);
+        if (!result.IsValid && result.IndexedFiles == 0 && LppBackend.IsAvailable &&
+            new LppBackend().Validate(source, passcode).IsValid)
+            throw new InvalidDataException("The files in this package cannot be checked, because this app's reader does not " +
+                "support its layout. Its structure and signature are fine. Packages like this are compared with the dump when they are built.");
         if (!result.IsValid) throw new InvalidDataException(result.Message);
         Logger.Info($"Package verified: {Path.GetFileName(source)} ({result.IndexedFiles:N0} indexed file(s)). {result.Message}");
     }, token);
@@ -144,14 +148,16 @@ public static class Operations
         string outputDirectory = Path.GetDirectoryName(Path.GetFullPath(output)) ?? Directory.GetCurrentDirectory();
         Directory.CreateDirectory(outputDirectory);
         string jobDirectory = Path.Combine(outputDirectory, ".ps5pkgtool-" + Guid.NewGuid().ToString("N"));
+        TemporaryFolders.Register(jobDirectory);
         Directory.CreateDirectory(jobDirectory);
+        string? workspace = Ps5Workspace.Resolve(tempDirectory, jobDirectory);
         string partial = Path.Combine(jobDirectory, Path.GetFileName(output) + ".partial");
         var options = new SonyDebugPackageBuildOptions
         {
             ContentId = contentId,
             Passcode = passcode,
             SdkVersionOverride = sdkVersionOverride,
-            TempDirectory = tempDirectory,
+            TempDirectory = workspace,
             Log = Logger.Info,
             Compression = settings.Compression,
             KrakenLevel = settings.KrakenLevel,
@@ -182,11 +188,12 @@ public static class Operations
             if (stageFromImage)
             {
                 long rawBytes = VolumeDebugPackageBuilder.EstimatePayloadBytes(source);
-                Ps5DiskSpaceCheck space = Ps5DiskSpace.CheckStagedImage(rawBytes, rawBytes, output, tempDirectory);
+                Ps5DiskSpaceCheck space = Ps5DiskSpace.CheckStagedImage(rawBytes, rawBytes, output, workspace);
                 if (space.Status == Ps5DiskSpaceStatus.Insufficient)
                     throw new IOException("Not enough free disk space to extract and build this image package.\n\n" + space.Message);
-                staging = Path.Combine(string.IsNullOrWhiteSpace(tempDirectory) ? Path.GetTempPath() : tempDirectory,
+                staging = Path.Combine(workspace ?? Path.GetTempPath(),
                     "PS5PKGTool-image-" + Guid.NewGuid().ToString("N"));
+                TemporaryFolders.Register(staging);
                 Directory.CreateDirectory(staging);
                 Logger.Info("LibProsperoPkg: extracting " + Path.GetFileName(source) + " to a staging workspace before the build...");
                 progress.Report(new PackageTaskProgress("Extract image", 0, 0, 0, rawBytes, 0, 0, Path.GetFileName(source)));
@@ -215,7 +222,7 @@ public static class Operations
                 TryDeleteFile(partial);
                 await BuildAsync().ConfigureAwait(false);
             }
-            VerifyBuiltPackage(partial, passcode, effective);
+            VerifyBuiltPackage(partial, passcode, effective, buildSource, workspace, progress, token);
             token.ThrowIfCancellationRequested();
             File.Move(partial, output, overwrite);
         }
@@ -226,8 +233,8 @@ public static class Operations
         }
         finally
         {
-            TryDeleteDirectory(jobDirectory);
-            if (staging is not null) TryDeleteDirectory(staging);
+            if (staging is not null) TemporaryFolders.Delete(staging);
+            TemporaryFolders.Delete(jobDirectory);
         }
     }
 
@@ -236,8 +243,10 @@ public static class Operations
             BadImageFormatException or EntryPointNotFoundException or FileLoadException or
             System.Reflection.TargetInvocationException;
 
-    private static void VerifyBuiltPackage(string packagePath, string passcode, IPackageBackend backend)
+    private static void VerifyBuiltPackage(string packagePath, string passcode, IPackageBackend backend, string source,
+        string? workspace, IProgress<PackageTaskProgress> progress, CancellationToken token)
     {
+        progress.Report(new PackageTaskProgress("Finalizing: checking the package", StagePercent: 0));
         try
         {
             PackageReaderVerificationResult result = PackageReaderVerification.Inspect(packagePath, passcode);
@@ -245,6 +254,16 @@ public static class Operations
                 $"{result.FileCount:N0} file(s), eboot.bin {(result.HasEboot ? "present" : "missing")}.");
             if (result.FileCount == 0) throw new InvalidDataException("the reconstructed filesystem is empty");
             if (!result.HasEboot) throw new InvalidDataException("the expected /uroot/eboot.bin is missing");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && backend.Id == BackendRegistry.LppId)
+        {
+            // The canonical reader does not understand every layout LibProsperoPkg writes, typically for
+            // titles with thousands of small files. That says nothing about the package, so unpack it and
+            // compare it with the source instead of throwing a good build away.
+            Logger.Info("The canonical reader cannot decode this package (" + ex.Message +
+                "). Unpacking it with LibProsperoPkg to compare it with the source instead...");
+            progress.Report(new PackageTaskProgress("Finalizing: comparing the package with the source", StagePercent: 0));
+            LppPackageComparison.Verify(packagePath, passcode, source, workspace ?? Path.GetTempPath(), Logger.Info, token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

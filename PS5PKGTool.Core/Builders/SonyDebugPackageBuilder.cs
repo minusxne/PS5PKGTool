@@ -45,8 +45,10 @@ public sealed class SonyDebugPackageBuildOptions
     public bool InjectRightSprx { get; init; } = true;
 }
 
+/// <summary>A build progress report. A builder that only knows a percentage sets
+/// <paramref name="StagePercent"/> (0 to 1), which then replaces the byte counts.</summary>
 public readonly record struct SonyDebugPackageProgress(string Stage, long CompletedBytes,
-    long TotalBytes, string CurrentPath);
+    long TotalBytes, string CurrentPath, double StagePercent = -1, int CurrentItem = 0, int TotalItems = 0);
 
 public sealed class SonyDebugPackageBuildResult
 {

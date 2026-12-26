@@ -99,7 +99,7 @@ Tables (`stats`, `modules`, `segments`, …) are `{columns[], rows[][]}` of stri
 | Method | Params | Result |
 |---|---|---|
 | `tools.inspect` | `source` | kind, kindLabel, explanation, title/IDs, size, `actions[]` (id, label, description, enabled, reason), `targets[]` (id, label, extension, description, suggested output), `extractOutput`, `canBuildPackage`, `buildBlockedReason`, `passcode` |
-| `tools.buildOptions` | – | `defaultBackend`, `builders[]` (availability, note, per-builder defaults), `sdkVersions[]`, `krakenLevels[]`, `drmModes[]`, `compressionModes[]`, `tempDirectory`, `passcode` |
+| `tools.buildOptions` | – | `defaultBackend`, `builders[]` (availability, note, per-builder defaults), `sdkVersions[]`, `krakenLevels[]`, `drmModes[]`, `compressionModes[]`, `passcode` |
 | `tools.diskCheck` | `source`, `output`, `temp?`, `target` | `status` (`Ok`, `NearLimit`, `Insufficient`), `message`, `free`, `volume` |
 | `tools.enqueue` | `source`, `action` (`convert`, `extract`, `verify`, `repair`, `ampr`, `rebuild`), `target?` (`exfat`, `ffpkg`, `ffpfsc`, `pkg`), `output`, `overwrite`, `options` | `{taskId, output, warning?}` |
 | `editor.open` | `source` (exFAT or FFPKG image) | `format`, `entries[]` (path, isDirectory, size) |

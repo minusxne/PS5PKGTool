@@ -15,8 +15,10 @@ namespace PS5PKGTool.Bridge.Tasks;
 public static class ProgressAdapters
 {
     public static IProgress<SonyDebugPackageProgress> SonyPkg(IProgress<PackageTaskProgress> target) =>
-        new InlineProgress<SonyDebugPackageProgress>(value => target.Report(new PackageTaskProgress(
-            value.Stage, 0, 0, value.CompletedBytes, value.TotalBytes, 0, 0, value.CurrentPath)));
+        new InlineProgress<SonyDebugPackageProgress>(value => target.Report(value.StagePercent >= 0
+            ? new PackageTaskProgress(value.Stage, CurrentItem: value.CurrentItem, TotalItems: value.TotalItems,
+                CurrentFile: value.CurrentPath, StagePercent: value.StagePercent)
+            : new PackageTaskProgress(value.Stage, 0, 0, value.CompletedBytes, value.TotalBytes, 0, 0, value.CurrentPath)));
 
     public static IProgress<FfpfscProgress> Ffpfsc(IProgress<PackageTaskProgress> target) =>
         new InlineProgress<FfpfscProgress>(value => target.Report(new PackageTaskProgress(

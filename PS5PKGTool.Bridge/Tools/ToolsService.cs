@@ -27,6 +27,12 @@ public sealed class ToolsService(BridgeState state, LibraryService library, Task
         (5, "Optimal1"), (6, "Optimal2"), (7, "Optimal3"), (8, "Optimal4"), (9, "Optimal5")
     ];
 
+    /// <summary>
+    /// LibProsperoPkg compresses files smaller than a block one at a time, so level 7 takes about five
+    /// times as long as levels 1 to 6 on a dump with many small files, for a package up to 14% smaller.
+    /// </summary>
+    private const int LppKrakenLevel = 4;
+
     private sealed record SourceInfo(string Path, bool IsDirectory, Ps5ImageFormat Format, bool IsPackage, SonyPkgKind? PackageKind)
     {
         public string Kind => IsDirectory ? "dump"
@@ -212,7 +218,7 @@ public sealed class ToolsService(BridgeState state, LibraryService library, Task
                     ? "The default third-party builder. Builds from folders (images are extracted first). Ignores fake-sign and right.sprx options."
                     : "This app's own builder. Reads images directly, without extracting them first. Still experimental.",
                 defaults = backend.Id == BackendRegistry.LppId
-                    ? new { compression = "Auto", krakenLevel = 7, krakenThreads = 0, playGo = 64, deterministic = true, fakeSign = true, rightSprx = true }
+                    ? new { compression = "Auto", krakenLevel = LppKrakenLevel, krakenThreads = 0, playGo = 64, deterministic = true, fakeSign = true, rightSprx = true }
                     : new { compression = "Auto", krakenLevel = 7, krakenThreads = 0, playGo = 1, deterministic = false, fakeSign = true, rightSprx = true }
             }).ToList(),
             sdkVersions = Ps5SdkVersions.Releases.Select((release, index) => new { index, version = release.Version, major = release.Major }).ToList(),
@@ -230,7 +236,6 @@ public sealed class ToolsService(BridgeState state, LibraryService library, Task
                 new { id = "Kraken", label = "Kraken (always)" },
                 new { id = "Stored", label = "Uncompressed" }
             },
-            tempDirectory = Path.GetTempPath().TrimEnd('/'),
             passcode = state.DefaultPasscode
         };
     }
@@ -243,7 +248,7 @@ public sealed class ToolsService(BridgeState state, LibraryService library, Task
         Ps5DiskSpaceCheck check;
         if (target == "pkg")
         {
-            check = Ps5DiskSpace.Check(raw, output, string.IsNullOrWhiteSpace(temp) ? null : temp);
+            check = Ps5DiskSpace.Check(raw, output, Ps5Workspace.Resolve(temp, OutputDirectory(output)));
         }
         else
         {
@@ -267,6 +272,8 @@ public sealed class ToolsService(BridgeState state, LibraryService library, Task
             volume = Ps5MountInfo.VolumeOf(Path.GetDirectoryName(Path.GetFullPath(output)) ?? "/")
         };
     }
+
+    private static string OutputDirectory(string output) => Path.GetDirectoryName(Path.GetFullPath(output)) ?? "/";
 
     private static readonly Dictionary<string, (string Extension, string Label)> TargetFiles = new(StringComparer.Ordinal)
     {
@@ -391,7 +398,7 @@ public sealed class ToolsService(BridgeState state, LibraryService library, Task
         string? temp = OptionString(options, "temp") is { Length: > 0 } workspace ? workspace : null;
         if (temp is not null && !Directory.Exists(temp)) throw RpcException.BadRequest("The workspace folder does not exist: " + temp);
 
-        Ps5DiskSpaceCheck space = Ps5DiskSpace.Check(EstimateBytes(source.Path), output, temp);
+        Ps5DiskSpaceCheck space = Ps5DiskSpace.Check(EstimateBytes(source.Path), output, Ps5Workspace.Resolve(temp, OutputDirectory(output)));
         if (space.Status == Ps5DiskSpaceStatus.Insufficient)
             throw new RpcException("disk_space", "Not enough free disk space to build this package. " + space.Message);
 
@@ -402,7 +409,7 @@ public sealed class ToolsService(BridgeState state, LibraryService library, Task
             .With("sdk", sdk?.ToString("X16"))
             .With("temp", temp)
             .With("compression", OptionString(options, "compression") is { Length: > 0 } compression ? compression : "Auto")
-            .With("krakenLevel", OptionInt(options, "krakenLevel", 7))
+            .With("krakenLevel", OptionInt(options, "krakenLevel", backend.Id == BackendRegistry.LppId ? LppKrakenLevel : 7))
             .With("krakenThreads", OptionInt(options, "krakenThreads", 0))
             .With("playgo", OptionInt(options, "playGo", backend.Id == BackendRegistry.LppId ? 64 : 1))
             .With("drm", OptionString(options, "drm", "upgradable"))

@@ -24,7 +24,8 @@ public readonly record struct PackageTaskProgress(
     int CurrentItem = 0,
     int TotalItems = 0,
     string CurrentFile = "",
-    double StagePercent = -1)
+    double StagePercent = -1,
+    double OverallPercent = -1)
 {
     public static readonly PackageTaskProgress Empty = new(string.Empty);
 
@@ -42,9 +43,12 @@ public readonly record struct PackageTaskProgress(
     /// <summary>
     /// Fraction of the task completed: completed steps plus the current step's own fraction. Using
     /// the within-step fraction (not just the step index) keeps the task bar advancing smoothly
-    /// instead of jumping to a step boundary and then sitting still.
+    /// instead of jumping to a step boundary and then sitting still. <see cref="OverallPercent"/> wins
+    /// when it is set: it accounts for steps that take much longer than others.
     /// </summary>
-    public double TaskPercent => TotalSteps > 1
+    public double TaskPercent => OverallPercent >= 0
+        ? Math.Clamp(OverallPercent, 0d, 1d)
+        : TotalSteps > 1
         ? Math.Clamp((Step + OperationPercent) / TotalSteps, 0d, 1d)
         : OperationPercent;
 
@@ -66,6 +70,9 @@ public sealed class PackageTaskStage
 
     public string Name { get; }
     public string[] Keywords { get; }
+
+    /// <summary>This step's share of the task's duration, relative to the other steps.</summary>
+    public double Weight { get; init; } = 1d;
 }
 
 /// <summary>Declarative step lists used to turn stage-relative reports into task step progress.</summary>
@@ -94,9 +101,9 @@ public static class PackageTaskPlans
     public static readonly PackageTaskStage[] BuildPackageDump =
     [
         new("Read source", "reading source folder"),
-        new("Inner image", "inner image"),
+        new("Inner image", "inner image") { Weight = 60 },
         new("NAPS", "naps"),
-        new("Outer PFS", "outer pfs"),
+        new("Outer PFS", "outer pfs") { Weight = 5 },
         new("CNT", "cnt"),
         new("Finalize", "finaliz")
     ];
@@ -110,9 +117,9 @@ public static class PackageTaskPlans
         new("Detect image", "detecting image format"),
         new("Read image", "reading image filesystem", "reading exfat", "reading ufs2", "reading ffpkg",
             "reading ffpfsc", "reading pfs"),
-        new("Inner image", "inner image"),
+        new("Inner image", "inner image") { Weight = 60 },
         new("NAPS", "naps"),
-        new("Outer PFS", "outer pfs"),
+        new("Outer PFS", "outer pfs") { Weight = 5 },
         new("CNT", "cnt"),
         new("Finalize", "finaliz")
     ];
@@ -124,9 +131,9 @@ public static class PackageTaskPlans
     public static readonly PackageTaskStage[] BuildPackageImageLpp =
     [
         new("Extract image", "extract", "reading exfat", "reading ufs2", "reading ffpkg", "reading ffpfsc"),
-        new("Inner image", "inner image"),
+        new("Inner image", "inner image") { Weight = 60 },
         new("NAPS", "naps"),
-        new("Outer PFS", "outer pfs"),
+        new("Outer PFS", "outer pfs") { Weight = 5 },
         new("CNT", "cnt"),
         new("Finalize", "finaliz")
     ];
@@ -159,6 +166,7 @@ public sealed class PackageTaskProgressTracker : IProgress<PackageTaskProgress>
     private readonly IProgress<PackageTaskProgress> _sink;
     private readonly PackageTaskStage[] _stages;
     private int _stageIndex = -1;
+    private double _overall;
 
     public PackageTaskProgressTracker(IProgress<PackageTaskProgress> sink, PackageTaskStage[]? plan = null)
     {
@@ -172,7 +180,20 @@ public sealed class PackageTaskProgressTracker : IProgress<PackageTaskProgress>
         int index = ResolveStage(value.Stage);
         int steps = _stages.Length > 0 ? _stages.Length : 1;
         int step = index < 0 ? 0 : index;
-        _sink.Report(value with { Step = step, TotalSteps = steps, StagePercent = stageFraction });
+        // A step can run several passes that each count from zero; the overall bar must not jump back.
+        _overall = Math.Max(_overall, Overall(index, stageFraction));
+        _sink.Report(value with
+        {
+            Step = step, TotalSteps = steps, StagePercent = stageFraction, OverallPercent = _overall
+        });
+    }
+
+    private double Overall(int index, double stageFraction)
+    {
+        if (_stages.Length == 0) return stageFraction;
+        if (index < 0) return 0d;
+        double done = _stages.Take(index).Sum(stage => stage.Weight) + _stages[index].Weight * stageFraction;
+        return done / _stages.Sum(stage => stage.Weight);
     }
 
     private int ResolveStage(string raw)
